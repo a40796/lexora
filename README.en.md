@@ -60,9 +60,3 @@ npm start         # http://localhost:4100
 Open the page, create the admin account, then choose a service in **AI services** and add its key. Writing and reviewing notes works without AI.
 
 Use `npm run dev` for development (http://localhost:5180) and `npm test` to run the tests against a separate `language_notes_test` database. Configuration, LINE setup and code structure are covered in the [Chinese README](README.md).
-
-## Current limits
-
-- It doesn’t send or verify email. Add that before opening registration to everyone.
-- Pronunciation scores come from speech recognition, not a dedicated pronunciation assessment.
-- AI explanations, corrections and LINE messages are written in Traditional Chinese.
