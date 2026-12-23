@@ -6,6 +6,8 @@
 
 [English](README.en.md) · 繁體中文
 
+[正式網站](https://languagesnotes.kansoapp.org)（目前採邀請制）
+
 React 19 · Express 5 · PostgreSQL · TypeScript · PWA
 
 <img src="docs/screenshots/zh-home.png" alt="Lexora 首頁：今天要複習的卡片、快速新增單字，以及發音、口說、聽力練習" width="900">

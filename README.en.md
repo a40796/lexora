@@ -6,6 +6,8 @@
 
 English · [繁體中文](README.md)
 
+[Live site](https://languagesnotes.kansoapp.org) (invite-only for now)
+
 React 19 · Express 5 · PostgreSQL · TypeScript · PWA
 
 <img src="docs/screenshots/en-home.png" alt="Lexora home: cards due today, quick add, and pronunciation, speaking and listening practice" width="900">
