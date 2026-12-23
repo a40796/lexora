@@ -1,0 +1,22 @@
+{
+  "name": "language-notes",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "setup": "npm run setup -w server",
+    "dev": "concurrently -k -n api,web \"npm run dev -w server\" \"npm run dev -w web\"",
+    "build": "npm run build -w web",
+    "start": "npm run start -w server",
+    "test": "npm test -w server && npm run check:i18n",
+    "typecheck": "npm run typecheck -w server && npm run typecheck -w web",
+    "check:i18n": "npm run check:i18n -w web",
+    "password": "npm run password -w server"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0"
+  }
+}

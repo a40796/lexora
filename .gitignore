@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.env
+.DS_Store
+# 開發過程的截圖；README 用的在 docs/screenshots/
+docs/*.png
+*.log
+.env.*
