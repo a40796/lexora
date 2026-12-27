@@ -74,6 +74,8 @@ CREATE TABLE IF NOT EXISTS notes (
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+-- 使用者自己加的標籤；時間標籤由 created_at 算出，不另外存
+ALTER TABLE notes ADD COLUMN IF NOT EXISTS tags text[] NOT NULL DEFAULT '{}';
 
 CREATE TABLE IF NOT EXISTS practice_log (
   id bigserial PRIMARY KEY,
@@ -131,4 +133,14 @@ CREATE TABLE IF NOT EXISTS ai_cache (
   provider text NOT NULL,
   model text NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- API token：給外部程式新增筆記用。資料庫只留雜湊，token 只在建立時顯示一次
+CREATE TABLE IF NOT EXISTS api_tokens (
+  id serial PRIMARY KEY,
+  user_id int NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name text NOT NULL DEFAULT '',
+  token_hash text NOT NULL UNIQUE,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  last_used_at timestamptz
 );

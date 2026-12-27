@@ -22,7 +22,7 @@ export default defineConfig({
         navigateFallbackDenylist: [/^\/api\//],
         // 離線時仍可看筆記、範本與進度；設定與寫入一律走網路
         runtimeCaching: [{
-          urlPattern: ({ url, request }) => request.method === 'GET' && /^\/api\/(notes(\/\d+)?|templates|review|stats)$/.test(url.pathname),
+          urlPattern: ({ url, request }) => request.method === 'GET' && /^\/api\/(notes(\/\d+)?|templates|review|stats|tags)$/.test(url.pathname),
           handler: 'NetworkFirst',
           options: { cacheName: 'api', networkTimeoutSeconds: 5, expiration: { maxEntries: 200, maxAgeSeconds: 30 * 86400 }, cacheableResponse: { statuses: [200] } },
         }],

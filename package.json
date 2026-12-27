@@ -14,7 +14,8 @@
     "test": "npm test -w server && npm run check:i18n",
     "typecheck": "npm run typecheck -w server && npm run typecheck -w web",
     "check:i18n": "npm run check:i18n -w web",
-    "password": "npm run password -w server"
+    "password": "npm run password -w server",
+    "token": "npm run token -w server --"
   },
   "devDependencies": {
     "concurrently": "^10.1.0"

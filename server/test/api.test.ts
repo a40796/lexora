@@ -430,6 +430,82 @@ test('邊產生邊回傳：保留自己填的內容，中斷時不寫入，重�
   await api('PUT', '/api/settings/ai', { default: 'custom' });
 });
 
+test('只有漢字時由 AI 分辨中文與日文；判斷不了也能新增，之後可以改語言', async () => {
+  await api('PUT', '/api/settings/ai', { default: 'custom' });
+  const old = aiReply, asked: string[] = [];
+  let language = '{"language":"zh-TW"}';
+  aiReply = (b: any) => { const sys = b.messages[0].content; asked.push(sys); return sys.includes('判斷使用者輸入') ? language : '{"meaning":"新的意思","mynote":"x"}'; };
+  const list = (await api('GET', '/api/templates')).body, name = (n: any) => list.find((t: any) => t.id === n.template_id).name;
+  const add = async (title: string) => (await api('POST', '/api/notes', { title })).body;
+  const zh = await add('蒸蛋');
+  assert.equal(zh.language, 'zh-TW'); assert.equal(name(zh), '通用單字');
+  language = '{"language":"ja-JP"}';
+  const ja = await add('勉強');
+  assert.equal(ja.language, 'ja-JP'); assert.equal(name(ja), '日文漢字');
+  // 有假名或英文時不用問
+  const n = asked.length; await add('食べ物'); await add('lantern'); assert.equal(asked.length, n);
+  // AI 亂回答時照樣存檔
+  language = '{"language":"xx"}';
+  assert.equal((await add('早餐')).language, 'ja-JP');
+  // 改語言：換範本、重新解釋、保留自己的筆記
+  await api('PUT', `/api/notes/${ja.id}`, { data: { mynote: '自己寫的' } });
+  const r = (await api('POST', `/api/notes/${ja.id}/regenerate`, { language: 'zh-TW' })).body;
+  assert.equal(r.language, 'zh-TW'); assert.equal(name(r), '通用單字');
+  assert.equal(r.data.meaning, '新的意思'); assert.equal(r.data.mynote, '自己寫的');
+  assert.equal((await api('POST', `/api/notes/${ja.id}/regenerate`, { language: '中文' })).status, 400);
+  aiReply = old;
+});
+
+test('用意思反查：列出各語言的說法，選了才存，重複查不會多存', async () => {
+  await api('PUT', '/api/settings/ai', { default: 'custom' });
+  const old = aiReply; let sys = '', asked = 0;
+  const hit = (word: string, language: string) => ({ word, language, reading: 'r', meaning: '捨不得', note: '' });
+  aiReply = (b: any) => { asked++; sys = b.messages[0].content; return JSON.stringify({ items: [hit('名残惜しい', 'ja-JP'), hit('reluctant to part', 'en-US'), hit('Reluctant to part', 'en-US'), hit('捨不得', 'zh-TW'), { word: '', language: 'en-US' }] }); };
+  const total = async () => (await api('GET', '/api/notes')).body.total, before = await total();
+  const r = await api('POST', '/api/lookup', { text: '捨不得' });
+  assert.equal(r.status, 200);
+  // 不列中文，重複與空白的丟掉，目前在學的語言放前面
+  assert.deepEqual(r.body.items.map((x: any) => x.word), ['reluctant to part', '名残惜しい']);
+  assert.ok(!sys.includes('zh-TW'));
+  assert.equal(await total(), before);
+  assert.equal((await api('POST', '/api/lookup', { text: ' ' })).status, 400);
+  assert.equal((await api('POST', '/api/lookup', { text: 'x'.repeat(201) })).status, 400);
+  // 已知語言時不用再問 AI；同一個字再查一次會回原本的筆記
+  asked = 0;
+  const pick = () => api('POST', '/api/notes', { title: '残念', language: 'ja-JP', reuse: true });
+  const first = await pick(), again = await pick();
+  assert.deepEqual([first.status, again.status, asked], [201, 200, 0]);
+  assert.equal(first.body.language, 'ja-JP'); assert.equal(again.body.id, first.body.id);
+  assert.equal(await total(), before + 1);
+  const eve = await join('lookup@example.com');
+  assert.notEqual((await eve('POST', '/api/notes', { title: '残念', language: 'ja-JP', reuse: true })).body.id, first.body.id);
+  aiReply = () => '{"items":[]}';
+  assert.equal((await api('POST', '/api/lookup', { text: '捨不得' })).status, 502);
+  aiReply = old;
+});
+
+test('標籤：建立、篩選、時間標籤依加入日期，且各帳號分開', async () => {
+  const make = async (title: string, body = {}) => (await api('POST', '/api/notes', { title, data: { meaning: 'x' }, language: 'en-US', ...body })).body;
+  const a = await make('tag one', { tags: [' #工作 ', '工作', 'Trip', 'trip', ''] }), b = await make('tag two');
+  assert.deepEqual(a.tags, ['工作', 'Trip']); assert.deepEqual(b.tags, []);
+  const ids = async (q: string) => (await api('GET', `/api/notes?${q}`)).body.items.map((n: any) => n.id);
+  assert.deepEqual(await ids('tag=' + encodeURIComponent('工作')), [a.id]);
+  const put = (tags: unknown) => api('PUT', `/api/notes/${b.id}`, { tags });
+  assert.deepEqual((await put(['工作'])).body.tags, ['工作']);
+  // 只改內容時不動標籤
+  assert.deepEqual((await api('PUT', `/api/notes/${b.id}`, { data: { meaning: 'y' } })).body.tags, ['工作']);
+  for (const bad of ['x', ['x'.repeat(31)], Array.from({ length: 21 }, (_, i) => `t${i}`)]) assert.equal((await put(bad)).status, 400);
+  await db.query(`UPDATE notes SET created_at = '2020-02-15T12:00:00Z' WHERE id = $1`, [a.id]);
+  assert.deepEqual(await ids('when=2020-02'), [a.id]); assert.deepEqual(await ids('when=2020-02-15'), [a.id]); assert.deepEqual(await ids('when=2020-03'), []);
+  assert.ok((await ids('when=today')).includes(b.id)); assert.ok(!(await ids('when=week')).includes(a.id)); assert.ok(!(await ids('when=yesterday')).includes(b.id));
+  assert.equal((await api('GET', "/api/notes?when=2020-02'")).status, 400);
+  const t = (await api('GET', '/api/tags')).body;
+  assert.deepEqual(t.tags.find((x: any) => x.name === '工作'), { name: '工作', n: 2 });
+  assert.deepEqual(t.months.at(-1), { month: '2020-02', n: 1 }); assert.ok(t.recent.today >= 1 && t.recent.week >= t.recent.today);
+  const eve = await join('tags@example.com');
+  assert.deepEqual((await eve('GET', '/api/tags')).body, { tags: [], months: [], recent: { today: 0, yesterday: 0, week: 0 } });
+});
+
 test('登入、換密碼、重設、停用與刪除帳號', async () => {
   const amy = await join('amy@example.com');
   const { id } = (await amy('GET', '/api/session')).body.user;
@@ -468,4 +544,27 @@ test('登入、換密碼、重設、停用與刪除帳號', async () => {
   const tries = [];
   for (let i = 0; i < 11; i++) tries.push((await login('3.0.0.9', 'guess', 'eve@example.com')).status);
   assert.deepEqual([tries[0], tries.at(-1)], [401, 429]);
+});
+
+test('API token：只能新增筆記；資料庫只留雜湊；撤銷後失效', async () => {
+  const { newApiToken, hashApiToken } = await import('../src/access.ts');
+  const token = newApiToken(), me = (await api('GET', '/api/session')).body.user.id;
+  await db.query('INSERT INTO api_tokens (user_id, name, token_hash) VALUES ($1, $2, $3)', [me, 'test', hashApiToken(token)]);
+  const call = async (t: string, method: string, path: string, body?: unknown) => {
+    const r = await realFetch(base + path, { method, headers: { 'content-type': 'application/json', authorization: `Bearer ${t}` }, body: body === undefined ? undefined : JSON.stringify(body) });
+    return { status: r.status, body: await r.json().catch(() => null) };
+  };
+  assert.equal((await db.one('SELECT 1 FROM api_tokens WHERE token_hash = $1', [token])), undefined);
+  const made = await call(token, 'POST', '/api/notes', { title: 'api token word' });
+  assert.equal(made.status, 201);
+  assert.equal((await api('GET', `/api/notes/${made.body.id}`)).body.title, 'api token word');
+  assert.ok((await db.one('SELECT last_used_at FROM api_tokens WHERE token_hash = $1', [hashApiToken(token)]))!.last_used_at);
+  // 只開放新增筆記
+  for (const [method, path] of [['GET', '/api/notes'], ['DELETE', `/api/notes/${made.body.id}`], ['GET', '/api/admin'], ['POST', '/api/account/logout-others']]) assert.equal((await call(token, method, path)).status, 403, `${method} ${path}`);
+  // 錯的、格式不對的 token 都不能用
+  assert.equal((await call(newApiToken(), 'POST', '/api/notes', { title: 'x' })).status, 401);
+  assert.equal((await call('lxn_short', 'POST', '/api/notes', { title: 'x' })).status, 401);
+  // 撤銷後立刻失效
+  await db.query('DELETE FROM api_tokens WHERE token_hash = $1', [hashApiToken(token)]);
+  assert.equal((await call(token, 'POST', '/api/notes', { title: 'x' })).status, 401);
 });

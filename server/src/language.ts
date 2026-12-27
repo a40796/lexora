@@ -18,6 +18,12 @@ function fits(text: string, code: string) {
   if (/^Han[ts]$/.test(script)) return /\p{sc=Han}/u.test(text) && !/[\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}]/u.test(text);
   try { return !EAST_ASIAN.test(text) && new RegExp(`\\p{sc=${script}}`, 'u').test(text); } catch { return false; }
 }
-/** 依文字的書寫系統從學習語言中挑一個；同時符合多個時（例如只有漢字）以目前的語言優先。 */
-export const detectLanguage = (text: string, languages: string[], current: string) =>
-  [current, ...languages].find((l) => fits(text, l)) ?? current;
+const SCRIPTS = ['Hiragana', 'Katakana', 'Hangul', 'Han', 'Thai', 'Cyrillic', 'Greek', 'Arabic', 'Hebrew', 'Devanagari', 'Latin'];
+const CODES: Record<string, string> = { Hiragana: 'ja-JP', Katakana: 'ja-JP', Hangul: 'ko-KR', Han: 'zh-TW', Thai: 'th-TH', Cyrillic: 'ru-RU', Greek: 'el-GR', Arabic: 'ar-SA', Hebrew: 'he-IL', Devanagari: 'hi-IN', Latin: 'en-US' };
+/** 依書寫系統列出可能的語言，學習語言優先；都不符合時（例如沒有學韓文卻輸入韓文）用該文字最常見的語言。 */
+export function candidateLanguages(text: string, languages: string[], current: string) {
+  const found = [...new Set([current, ...languages])].filter((l) => fits(text, l));
+  if (found.length) return found;
+  const script = SCRIPTS.find((s) => new RegExp(`\\p{sc=${s}}`, 'u').test(text));
+  return [script ? CODES[script] : current];
+}

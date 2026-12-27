@@ -4,9 +4,11 @@ export interface Field { key: string; name: string; type: FieldType; ai: boolean
 export interface Template { id: number; name: string; language: string | null; kind: 'word' | 'sentence'; fields: Field[]; ai_prompt: string }
 export interface Example { text: string; translation: string }
 export interface Note {
-  id: number; template_id: number; title: string; language: string; data: Record<string, any>; source: 'web' | 'line';
+  id: number; template_id: number; title: string; language: string; data: Record<string, any>; tags: string[]; source: 'web' | 'line';
   ai_provider: ProviderId | null; ai_model: string | null; reps: number; mistakes: number; mastery: number; due_at: string; created_at: string;
 }
+export interface WordHit { word: string; language: string; reading: string; meaning: string; note: string }
+export interface Tags { tags: { name: string; n: number }[]; months: { month: string; n: number }[]; recent: { today: number; yesterday: number; week: number } }
 export type Rating = 'again' | 'hard' | 'good' | 'easy';
 export type ReviewCard = Note & { previews: Record<Rating, string> };
 export type ProviderId = 'kotonoha' | 'gemma' | 'gemini' | 'openai' | 'claude' | 'ollama' | 'custom';

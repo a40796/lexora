@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { masteryOf, previews, schedule } from '../src/srs.ts';
 import { compare } from '../src/text.ts';
 import { parseJson, partialJson } from '../src/ai.ts';
-import { detectLanguage, languageCode } from '../src/language.ts';
+import { candidateLanguages, languageCode } from '../src/language.ts';
 import { coerceValue, parseTemplateInput } from '../src/templates.ts';
+import { textLines } from '../../web/src/lines.ts';
 import { streaks } from '../src/stats.ts';
 
 const fresh = { ease: 2.5, interval_days: 0, reps: 0, mistakes: 0 };
@@ -48,11 +49,16 @@ test('連續天數', () => {
 
 test('依文字判斷學習語言', () => {
   const langs = ['en-US', 'ja-JP', 'zh-TW', 'ko-KR', 'th-TH'];
-  const d = (t: string, cur = 'en-US') => detectLanguage(t, langs, cur);
+  const d = (t: string, cur = 'en-US') => candidateLanguages(t, langs, cur)[0];
   assert.equal(d('resilient', 'ja-JP'), 'en-US');
   assert.equal(d('食べる'), 'ja-JP');
   assert.equal(d('一絲不苟', 'zh-TW'), 'zh-TW');
   assert.equal(d('一絲不苟', 'ja-JP'), 'ja-JP');
+  assert.deepEqual(candidateLanguages('蒸蛋', langs, 'en-US'), ['ja-JP', 'zh-TW']);
+  assert.deepEqual(candidateLanguages('食べる', langs, 'en-US'), ['ja-JP']);
+  // 沒有加入學習語言的文字
+  assert.deepEqual(candidateLanguages('안녕', ['en-US'], 'en-US'), ['ko-KR']);
+  assert.deepEqual(candidateLanguages('привет', ['en-US'], 'en-US'), ['ru-RU']);
   assert.equal(d('안녕하세요'), 'ko-KR');
   assert.equal(d('สวัสดี'), 'th-TH');
   assert.equal(d('123', 'ko-KR'), 'ko-KR');
@@ -71,4 +77,16 @@ test('還沒寫完的 JSON 也能先顯示', () => {
   assert.deepEqual(partialJson('{"a":"x\\'), { a: 'x' });
   assert.deepEqual(partialJson('{"a":"x",'), { a: 'x' });
   assert.equal(partialJson('{"a":"x","b"'), undefined);
+});
+
+test('用法說明拆成一行一行', () => {
+  assert.deepEqual(textLines('自己\n換行。不再拆'), ['自己', '換行。不再拆']);
+  assert.deepEqual(textLines('這是口語說法。'), ['這是口語說法。']);
+  assert.deepEqual(textLines('make a deposit＝存錢、付訂金。security deposit＝押金（租屋常用。日：敷金）。例：I paid a deposit.（我付了訂金。）'),
+    ['make a deposit＝存錢、付訂金', 'security deposit＝押金（租屋常用。日：敷金）', '例：I paid a deposit.（我付了訂金。）']);
+  assert.deepEqual(textLines('Go away!＝走開！（很不客氣）。比 Leave me alone（別煩我）更直接。'), ['Go away!＝走開！（很不客氣）', '比 Leave me alone（別煩我）更直接。']);
+  assert.deepEqual(textLines('planet＝行星、moon＝衛星。例：Earth is a planet.（地球是行星。）solar 是「太陽的」，另有 solar power（太陽能）、solar panel（太陽能板）。'),
+    ['planet＝行星', 'moon＝衛星', '例：Earth is a planet.（地球是行星。）', 'solar 是「太陽的」，另有 solar power（太陽能）、solar panel（太陽能板）。']);
+  assert.deepEqual(textLines('unlock the door（開門鎖）、unlock your phone（解鎖手機）。Unlock 是解除鎖定。'), ['unlock the door（開門鎖）', 'unlock your phone（解鎖手機）。', 'Unlock 是解除鎖定。']);
+  assert.deepEqual(textLines('save up＝攢到、存到；savings goal＝儲蓄目標'), ['save up＝攢到、存到', 'savings goal＝儲蓄目標']);
 });

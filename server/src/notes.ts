@@ -1,13 +1,14 @@
 import { insertTemplate, one, query } from './db.ts';
 import { isAdmin, uid } from './context.ts';
-import { detectLanguage, languageCode, sameLanguage } from './language.ts';
+import { candidateLanguages, languageCode, sameLanguage } from './language.ts';
 import { HttpError, coerceData, defaultTemplates, type Template } from './templates.ts';
-import { explain, type ExplainOptions } from './ai.ts';
+import { explain, identifyLanguage, type ExplainOptions } from './ai.ts';
 import { generalSettings } from './settings.ts';
 import { schedule, type Rating } from './srs.ts';
+import { env } from './env.ts';
 
 export interface Note {
-  id: number; template_id: number; title: string; language: string; data: Record<string, any>; source: 'web' | 'line';
+  id: number; template_id: number; title: string; language: string; data: Record<string, any>; tags: string[]; source: 'web' | 'line';
   ai_provider: string | null; ai_model: string | null; ease: number; interval_days: number; reps: number; mistakes: number;
   mastery: number; due_at: string; created_at: string; updated_at: string;
 }
@@ -30,13 +31,48 @@ const cleanTitle = (v: unknown) => {
   return t;
 };
 
+/** 去掉開頭的 #、空白與重複（不分大小寫） */
+export function cleanTags(v: unknown): string[] {
+  if (!Array.isArray(v)) throw new HttpError(400, '標籤格式不正確');
+  const out = new Map<string, string>();
+  for (const x of v) {
+    const t = String(x ?? '').normalize('NFKC').replace(/^[#\s]+/, '').replace(/\s+/g, ' ').trim();
+    if (t.length > 30) throw new HttpError(400, '標籤太長，請控制在 30 字以內');
+    if (t && !out.has(t.toLowerCase())) out.set(t.toLowerCase(), t);
+  }
+  if (out.size > 20) throw new HttpError(400, '一則筆記最多 20 個標籤');
+  return [...out.values()];
+}
+
+/** 時間標籤：today、yesterday、week（近 7 天）、YYYY-MM、YYYY-MM-DD，依加入日期篩選。day 是已換成當地時區的日期欄位 */
+export function whenSql(when: string, day: string, today: string) {
+  if (when === 'today') return `${day} = ${today}`;
+  if (when === 'yesterday') return `${day} = ${today} - 1`;
+  if (when === 'week') return `${day} > ${today} - 7`;
+  if (/^\d{4}-(0[1-9]|1[0-2])$/.test(when)) return `to_char(${day}, 'YYYY-MM') = '${when}'`;
+  if (/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(when)) return `to_char(${day}, 'YYYY-MM-DD') = '${when}'`;
+  throw new HttpError(400, '時間格式不正確');
+}
+
+/** 筆記本上方的標籤：自己建立的，以及依加入日期算出的時間標籤 */
+export async function listTags() {
+  const local = `(created_at AT TIME ZONE $2)::date`, today = `(now() AT TIME ZONE $2)::date`;
+  const [tags, months, recent] = await Promise.all([
+    query<{ name: string; n: number }>('SELECT t AS name, count(*)::int AS n FROM notes, unnest(tags) t WHERE user_id = $1 GROUP BY t ORDER BY n DESC, t', [uid()]),
+    query<{ month: string; n: number }>(`SELECT to_char(${local}, 'YYYY-MM') AS month, count(*)::int AS n FROM notes WHERE user_id = $1 GROUP BY 1 ORDER BY 1 DESC LIMIT 24`, [uid(), env.timeZone]),
+    one<{ today: number; yesterday: number; week: number }>(`SELECT ${['today', 'yesterday', 'week'].map((w) => `count(*) FILTER (WHERE ${whenSql(w, local, today)})::int AS ${w}`).join(', ')} FROM notes WHERE user_id = $1`, [uid(), env.timeZone]),
+  ]);
+  return { tags, months, recent: recent! };
+}
+
 /** 一則筆記的內容上限；避免有人把資料庫當硬碟用 */
 const checkSize = (data: object) => { if (JSON.stringify(data).length > 60_000) throw new HttpError(413, '內容太大'); };
 const MAX_NOTES = 10_000;
 
-export async function createNote(input: { template_id: unknown; language?: unknown; title: unknown; data?: any; source?: 'web' | 'line'; ai?: boolean }) {
+export async function createNote(input: { template_id: unknown; language?: unknown; title: unknown; data?: any; tags?: unknown; source?: 'web' | 'line'; ai?: boolean }) {
   const template = await getTemplate(input.template_id);
   const title = cleanTitle(input.title);
+  const tags = input.tags === undefined ? [] : cleanTags(input.tags);
   const language = input.language !== undefined ? languageCode(input.language) : template.language ?? (await generalSettings()).language;
   let data = coerceData(template.fields, input.data ?? {});
   checkSize(data);
@@ -50,31 +86,36 @@ export async function createNote(input: { template_id: unknown; language?: unkno
     ai = res;
   }
   return (await one<Note>(
-    'INSERT INTO notes (user_id, template_id, title, language, data, source, ai_provider, ai_model) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *',
-    [uid(), template.id, title, language, JSON.stringify(data), input.source ?? 'web', ai.provider, ai.model],
+    'INSERT INTO notes (user_id, template_id, title, language, data, source, ai_provider, ai_model, tags) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *',
+    [uid(), template.id, title, language, JSON.stringify(data), input.source ?? 'web', ai.provider, ai.model, tags],
   ))!;
 }
 
-export async function updateNote(id: unknown, input: { title?: unknown; data?: any; language?: unknown }) {
+export async function updateNote(id: unknown, input: { title?: unknown; data?: any; language?: unknown; tags?: unknown }) {
   const note = await getNote(id);
   const template = await getTemplate(note.template_id);
   const title = input.title === undefined ? note.title : cleanTitle(input.title);
   const language = input.language === undefined ? note.language : languageCode(input.language);
   const data = { ...note.data, ...coerceData(template.fields, input.data ?? {}) };
   checkSize(data);
-  return (await one<Note>('UPDATE notes SET title = $2, data = $3, language = $4, updated_at = now() WHERE id = $1 RETURNING *', [note.id, title, JSON.stringify(data), language]))!;
+  const tags = input.tags === undefined ? note.tags : cleanTags(input.tags);
+  return (await one<Note>('UPDATE notes SET title = $2, data = $3, language = $4, tags = $5, updated_at = now() WHERE id = $1 RETURNING *', [note.id, title, JSON.stringify(data), language, tags]))!;
 }
 
 const filled = (data: Record<string, any>) => Object.fromEntries(Object.entries(data).filter(([, v]) => (Array.isArray(v) ? v.length : v)));
 /** keep：只補空白欄位，使用者自己填的內容優先 */
-export async function regenerate(id: unknown, { keep, ...options }: ExplainOptions & { keep?: boolean } = {}) {
+export async function regenerate(id: unknown, { keep, language: to, ...options }: ExplainOptions & { keep?: boolean; language?: unknown } = {}) {
   const note = await getNote(id);
-  const res = await explain(await getTemplate(note.template_id), note.title, note.language, options);
+  const language = to === undefined ? note.language : languageCode(to);
+  let template = await getTemplate(note.template_id);
+  // 改語言時，原本的範本若是別的語言專用就換一個
+  if (template.language && !sameLanguage(template.language, language)) template = findTemplate(await templates(), template.kind, language) ?? template;
+  const res = await explain(template, note.title, language, options);
   // 產生期間筆記可能被編輯過，以最新的內容合併
   const own = keep ? filled((await getNote(id)).data) : {};
   return (await one<Note>(
-    'UPDATE notes SET data = data || $2::jsonb, ai_provider = $3, ai_model = $4, updated_at = now() WHERE id = $1 RETURNING *',
-    [note.id, JSON.stringify({ ...res.data, ...own }), res.provider, res.model],
+    'UPDATE notes SET data = data || $2::jsonb, ai_provider = $3, ai_model = $4, language = $5, template_id = $6, updated_at = now() WHERE id = $1 RETURNING *',
+    [note.id, JSON.stringify({ ...res.data, ...own }), res.provider, res.model, language, template.id],
   ))!;
 }
 
@@ -92,6 +133,9 @@ export async function rate(note: Note, rating: Rating, kind: string, detail: obj
 export const logPractice = (kind: string, score: number | null, noteId: number | null, detail: object = {}) =>
   query('INSERT INTO practice_log (user_id, note_id, kind, score, detail) VALUES ($1,$2,$3,$4,$5)', [uid(), noteId, kind, score, JSON.stringify(detail)]);
 
+const templates = () => query<Template>('SELECT * FROM templates WHERE user_id = $1 ORDER BY position, id', [uid()]);
+const findTemplate = (list: Template[], kind: string, language: string) =>
+  list.find((x) => x.kind === kind && x.language && sameLanguage(x.language, language)) ?? list.find((x) => x.kind === kind && !x.language);
 const covers = (t: Template, language: string) => t.kind === 'word' && (!t.language || sameLanguage(t.language, language));
 /** 追加的語言若沒有單字範本可用，就補上通用單字範本。 */
 export async function ensureTemplates() {
@@ -100,14 +144,19 @@ export async function ensureTemplates() {
   if (languages.some((l) => !list.some((t) => covers(t, l)))) await insertTemplate(defaultTemplates.find((t) => t.kind === 'word' && !t.language)!);
 }
 
-/** LINE 與首頁快速新增：依文字判斷語言，再依內容長短挑單字或句型範本。 */
-export async function pickTemplate(text: string) {
+/** 查過的字直接用原本的筆記，不重複新增 */
+export const findNote = (title: string, language?: unknown) => one<Note>(
+  'SELECT * FROM notes WHERE user_id = $1 AND lower(title) = lower($2) AND ($3::text IS NULL OR language = $3) ORDER BY id DESC LIMIT 1',
+  [uid(), title.trim(), language === undefined ? null : languageCode(language)]);
+
+/** LINE 與首頁查詢：依文字判斷語言（已知時直接用，並當成單字或片語），再依內容長短挑單字或句型範本。 */
+export async function pickTemplate(text: string, known?: unknown) {
   const g = await generalSettings();
-  const language = detectLanguage(text, g.languages, g.language);
-  const sentence = /[.!?。！？]$/.test(text.trim()) || text.trim().split(/\s+/).length > 3 || (/[\p{sc=Han}\p{sc=Hiragana}]/u.test(text) && text.trim().length > 8);
-  const list = await query<Template>('SELECT * FROM templates WHERE user_id = $1 ORDER BY position, id', [uid()]);
-  const kind = sentence ? 'sentence' : 'word';
-  const t = list.find((x) => x.kind === kind && x.language && sameLanguage(x.language, language)) ?? list.find((x) => x.kind === kind && !x.language) ?? list[0];
+  const codes = known === undefined ? candidateLanguages(text, g.languages, g.language) : [languageCode(known)];
+  const language = (codes.length > 1 && text.trim() && text.length <= 500 ? await identifyLanguage(text.trim(), codes) : undefined) ?? codes[0];
+  const sentence = /[.!?。！？]$/.test(text.trim()) || (known === undefined && (text.trim().split(/\s+/).length > 3 || (/[\p{sc=Han}\p{sc=Hiragana}]/u.test(text) && text.trim().length > 8)));
+  const list = await templates();
+  const t = findTemplate(list, sentence ? 'sentence' : 'word', language) ?? list[0];
   if (!t) throw new HttpError(409, '還沒有任何筆記範本');
   return { template_id: t.id, language };
 }
