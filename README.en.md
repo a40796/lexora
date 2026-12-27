@@ -60,3 +60,9 @@ npm start         # http://localhost:4100
 Open the page, create the admin account, then choose a service in **AI services** and add its key. Writing and reviewing notes works without AI.
 
 Use `npm run dev` for development (http://localhost:5180) and `npm test` to run the tests against a separate `language_notes_test` database. Configuration, LINE setup and code structure are covered in the [Chinese README](README.md).
+
+## Mac desktop app
+
+`./desktop/mac/build.sh` creates `Lexora.app` and `Lexora.dmg` in `desktop/mac/dist/`. It needs only the Xcode Command Line Tools and supports Apple silicon and Intel on macOS 12 or later. The app opens the hosted site in the system WebKit, so accounts and notes match the web version. For your own server, run `LEXORA_URL=https://example.com ./desktop/mac/build.sh`.
+
+Builds are not signed with an Apple Developer ID by default. On another Mac, the first launch is blocked until you choose Open Anyway in System Settings → Privacy & Security. Set `SIGN_ID` if you have a certificate.
