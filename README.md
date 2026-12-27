@@ -21,6 +21,7 @@ React 19 · Express 5 · PostgreSQL · TypeScript · PWA
 ## 特色
 
 - **打一個字，得到一則完整筆記**：AI 邊寫邊顯示，每段例句旁都能播放和複製。
+- **想得到意思、想不到單字也能查**：切到「用意思查」輸入中文，AI 會列出各語言的說法，點選就看完整解釋。結果都在首頁，查完直接打下一個。
 - **複習時間自動安排**：依你記得的程度決定下次什麼時候出現。可以翻卡、拼字，或造句請 AI 批改。
 - **聽說都練得到**：跟讀後看系統聽懂多少；和 AI 演咖啡店點餐、工作面試等情境，每句都會給更自然的說法；AI 還會用你的單字寫短文，讓你聽寫。
 - **LINE 也能記**：把單字傳給 LINE bot 就存成筆記，每天到了設定的時間會推一題複習。
@@ -62,6 +63,12 @@ npm start         # http://localhost:4100
 開發時用 `npm run dev`，開 http://localhost:5180（前端即時更新，API 在 4100）。
 測試用 `npm test`，會重建獨立的 `language_notes_test` 資料庫，不碰正式資料；型別檢查用 `npm run typecheck`。
 
+## Mac 桌面版
+
+`./desktop/mac/build.sh` 會在 `desktop/mac/dist/` 產生 `Lexora.app` 和 `Lexora.dmg`，只需要 Xcode Command Line Tools，支援 macOS 12 以上的 Apple 晶片與 Intel。它用系統內建的 WebKit 開啟正式網站，帳號和筆記跟網頁版相同；要連到自己架的網站，執行 `LEXORA_URL=https://example.com ./desktop/mac/build.sh`。
+
+預設沒有 Apple 開發者簽章，在別台 Mac 第一次開啟時會被擋下，要到「系統設定 → 隱私權與安全性」選「強制打開」。有憑證時用 `SIGN_ID` 指定。
+
 ## 設定
 
 | 項目 | 位置 |
@@ -87,6 +94,22 @@ npm start         # http://localhost:4100
 - 註冊方式（關閉、邀請制、任何人）、邀請連結、每人每日 AI 上限、重設密碼、停用與刪除帳號都在網頁「使用者」。邀請與重設連結只顯示一次，要自己傳給對方；系統不寄 Email，也不驗證 Email。
 - 筆記、範本、進度、學習語言、LINE 綁定與提醒依帳號分開；AI 服務、金鑰與語音辨識是全站設定，只有管理者看得到。
 - 讀寫個人資料的程式要用 `context.ts` 的 `uid()` 限定擁有者；沒有登入身分時會直接失敗。
+
+## API token
+
+給外部程式新增筆記用（例如自己的腳本或自動化流程）。token 只能呼叫 `POST /api/notes`，不能讀取、修改或刪除任何資料；資料庫只存雜湊，建立時才會顯示一次。
+
+```bash
+npm run token -- create you@example.com 腳本名稱   # 建立
+npm run token -- list                            # 列出（不顯示 token）
+npm run token -- revoke 3                        # 撤銷
+```
+
+```bash
+curl -X POST https://你的網址/api/notes \
+  -H "Authorization: Bearer lxn_..." -H "Content-Type: application/json" \
+  -d '{"title":"serendipity","tags":["工作"]}'
+```
 
 ## AI 速度
 

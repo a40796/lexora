@@ -3,11 +3,14 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { langName, PROVIDERS, api, type Example, type Field, type Note, type ProviderId } from '../api.ts';
 import { CopyButton, ErrorText, Icon, Page, SpeakButton, Switch, dueLabel, useAction, useLoad, useShared } from '../ui.tsx';
 import { locale, tr } from '../i18n.ts';
+import { textLines } from '../lines.ts';
+import { NoteTags } from './Tags.tsx';
 
 function Value({ field, value, lang }: { field: Field; value: any; lang: string }) {
   if (field.type === 'examples') return <>{(value as Example[]).map((e, i) => <div key={i} className="example"><p>{e.text}{e.translation && <><br /><span className="muted">{e.translation}</span></>}</p><span className="tools"><SpeakButton small text={e.text} lang={lang} /><CopyButton text={e.text} /></span></div>)}</>;
   if (field.type === 'tags') return <div className="chips">{(value as string[]).map((t) => <span className="tag with-copy" key={t}>{t}<CopyButton tiny text={t.replace(/^[≈≠=]\s*/, "")} /></span>)}</div>;
   if (field.type === 'list') return <ul>{(value as string[]).map((t, i) => <li key={i}>{t} <CopyButton tiny text={t.replace(/^[≈≠=]\s*/, "")} /></li>)}</ul>;
+  if (field.type === 'longtext' && field.ai) return <div className="lines">{textLines(String(value)).map((t, i) => <p key={i}>{t}</p>)}</div>;
   if (field.type === 'image') return <img src={value} alt={field.name} loading="lazy" referrerPolicy="no-referrer" />;
   return <p>{value}</p>;
 }
@@ -15,33 +18,38 @@ function Value({ field, value, lang }: { field: Field; value: any; lang: string 
 /** auto：剛新增的筆記，打開後自動請 AI 補上空白欄位 */
 export function NoteView({ note: saved, onChange, auto }: { note: Note; onChange: () => unknown; auto?: boolean }) {
   const [partial, setPartial] = useState<Record<string, any>>();
-  const note = partial ? { ...saved, data: { ...saved.data, ...partial } } : saved;
+  const [switching, setSwitching] = useState<string>();
+  const note = { ...saved, language: switching ?? saved.language, data: { ...saved.data, ...partial } };
   const { settings, templates } = useShared();
   const t = templates.find((x) => x.id === note.template_id);
   const ready = settings.providers.filter((p) => p.configured), admin = settings.user.role === 'admin';
   const preferred = settings.ai.tasks.explain ?? settings.ai.default;
   const [provider, setProvider] = useState<ProviderId>(ready.some((p) => p.id === preferred) ? preferred : ready[0]?.id ?? preferred);
   const { busy, error, run } = useAction();
-  const generate = (keep: boolean) => run(async () => {
+  const generate = (keep: boolean, language?: string) => run(async () => {
+    setSwitching(language);
     const own = keep ? Object.fromEntries(Object.entries(saved.data).filter(([, v]) => (Array.isArray(v) ? v.length : v))) : {};
-    try { await api(`/notes/${saved.id}/regenerate`, 'POST', { provider: keep ? undefined : provider, keep }, (p) => setPartial({ ...p, ...own })); await onChange(); } finally { setPartial(undefined); }
+    try { await api(`/notes/${saved.id}/regenerate`, 'POST', { provider: keep || language ? undefined : provider, keep, language }, (p) => setPartial({ ...p, ...own })); await onChange(); } finally { setPartial(undefined); setSwitching(undefined); }
   });
   const started = useRef(false);
   useEffect(() => { if (auto && !started.current && !saved.ai_provider) { started.current = true; generate(true); } }, []);
+  const canExplain = ready.length > 0 && t?.fields.some((f) => f.ai);
   const added = new Date(note.created_at).toLocaleDateString(locale);
   const filled = t?.fields.filter((f) => !f.title && f.key !== 'phonetic' && f.key !== 'pos' && (Array.isArray(note.data[f.key]) ? note.data[f.key].length : note.data[f.key])) ?? [];
   return (
     <div className="stack lg">
       <div className="row between">
-        <div className="stack"><h2 className="note-title" lang={note.language}>{note.title}</h2><small>{[note.data.phonetic, note.data.pos, langName(note.language), t && tr(t.name)].filter(Boolean).join(' · ')}</small></div>
+        <div className="stack"><h2 className="note-title" lang={note.language}>{note.title}</h2><small>{[note.data.phonetic, note.data.pos, !canExplain && langName(note.language), t && tr(t.name)].filter(Boolean).join(' · ')}</small>
+          {canExplain && <select className="lang-pick" aria-label={tr('語言')} disabled={busy} value={note.language} onChange={(e) => { const l = e.target.value; if (confirm(tr('改成「{0}」並重新解釋？AI 填寫的欄位會被覆蓋。', langName(l)))) generate(false, l); }}>{[...new Set([...settings.general.languages, note.language])].map((l) => <option key={l} value={l}>{langName(l)}</option>)}</select>}</div>
         <span className="tools"><SpeakButton text={note.title} lang={note.language} /><CopyButton text={note.title} /></span>
       </div>
-      {ready.length > 0 && t?.fields.some((f) => f.ai) && (
+      {canExplain && (
         <div className="ai-bar"><b role="status">{busy ? tr('AI 解釋中…') : note.ai_provider ? tr('由 AI 產生') : tr('尚未使用 AI 解釋')}</b>
           <span className="row">{admin && ready.length > 1 && <select aria-label={tr('AI 服務')} value={provider} onChange={(e) => setProvider(e.target.value as ProviderId)}>{ready.map((p) => <option key={p.id} value={p.id}>{PROVIDERS[p.id].name}</option>)}</select>}
             <button className="btn primary small" disabled={busy} title={tr('會覆蓋 AI 欄位的內容')} onClick={() => (!note.ai_provider || confirm(tr('重新產生會覆蓋 AI 填寫的欄位，要繼續嗎？'))) && generate(!note.ai_provider)}>{busy ? tr('產生中…') : note.ai_provider ? tr('重新產生') : tr('產生')}</button></span></div>
       )}
       <ErrorText>{error}</ErrorText>
+      <NoteTags note={saved} onChange={onChange} />
       {filled.map((f) => <div key={f.key} className="stack note-field"><span>{tr(f.name)}</span><Value field={f} value={note.data[f.key]} lang={note.language} /></div>)}
       {!filled.length && !busy && <p className="muted">{tr('這則筆記還沒有內容，可以按「編輯筆記」自己填。')}</p>}
       <div className="row between wrap"><small>{note.source === 'line' ? tr('{0} 從 LINE 加入', added) : tr('{0} 從網頁加入', added)}{note.mistakes > 0 && tr(' · 答錯 {0} 次', note.mistakes)}</small><small>{tr('下次複習：{0}', dueLabel(note.due_at))}</small></div>

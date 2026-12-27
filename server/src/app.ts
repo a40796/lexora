@@ -4,9 +4,10 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { one, pool, query, insertTemplate } from './db.ts';
 import { HttpError, parseTemplateInput, type Template } from './templates.ts';
-import { languageCode } from './language.ts';
-import { createNote, ensureTemplates, getNote, getTemplate, logPractice, pickTemplate, rate, regenerate, updateNote, type Note } from './notes.ts';
-import { callProvider, converse, correctSentence, distractors, isConfigured, passage, type ChatMessage } from './ai.ts';
+import { languageCode, sameLanguage } from './language.ts';
+import { createNote, ensureTemplates, findNote, getNote, getTemplate, listTags, logPractice, pickTemplate, rate, regenerate, updateNote, whenSql, type Note } from './notes.ts';
+import { env } from './env.ts';
+import { callProvider, converse, correctSentence, distractors, findWords, isConfigured, passage, type ChatMessage } from './ai.ts';
 import { PROVIDER_IDS, SECRET_ENV, TASKS, aiSettings, generalSettings, getSecret, maskSecret, saveGeneral, setSecret, siteSettings, setSetting, type ProviderId, type SecretId } from './settings.ts';
 import { RATINGS, previews, type Rating } from './srs.ts';
 import { compare } from './text.ts';
@@ -113,6 +114,8 @@ export function createApp() {
     if (q.template) add('template_id = ?', Number(q.template) || 0);
     if (q.source) add('source = ?', String(q.source));
     if (q.weak) where.push('mistakes >= 2');
+    if (q.tag) add('? = ANY(tags)', String(q.tag));
+    if (q.when) add(whenSql(String(q.when), '(created_at AT TIME ZONE ?)::date', '(now() AT TIME ZONE ?)::date'), env.timeZone);
     return { sql: 'WHERE ' + where.join(' AND '), params };
   };
   api.get('/notes', async (req, res) => {
@@ -124,6 +127,7 @@ export function createApp() {
     ]);
     res.json({ items, total: count!.n });
   });
+  api.get('/tags', async (_q, res) => { res.json(await listTags()); });
   api.get('/notes.csv', async (req, res) => {
     const f = filter(req.query);
     const [notes, templates] = await Promise.all([query<Note>(`SELECT * FROM notes ${f.sql} ORDER BY id`, f.params), query<Template>('SELECT * FROM templates WHERE user_id = $1 ORDER BY position, id', [uid()])]);
@@ -134,22 +138,34 @@ export function createApp() {
     const rows = notes.map((n) => {
       const t = templates.find((x) => x.id === n.template_id)!;
       const byName = Object.fromEntries(t.fields.map((x) => [x.name, flat(n.data[x.key])]));
-      return [n.title, t.name, n.language, n.source, `${n.mastery}/5`, new Date(n.due_at).toISOString(), ...names.map((k) => byName[k] ?? '')];
+      return [n.title, t.name, n.language, n.source, `${n.mastery}/5`, new Date(n.due_at).toISOString(), n.tags.join(' '), ...names.map((k) => byName[k] ?? '')];
     });
     res.type('text/csv; charset=utf-8').attachment('language-notes.csv')
-      .send('\ufeff' + [['標題', '範本', '語言', '來源', '熟練度', '下次複習', ...names], ...rows].map((r) => r.map(cell).join(',')).join('\r\n'));
+      .send('\ufeff' + [['標題', '範本', '語言', '來源', '熟練度', '下次複習', '標籤', ...names], ...rows].map((r) => r.map(cell).join(',')).join('\r\n'));
   });
   api.get('/notes/:id', async (req, res) => { res.json(await getNote(req.params.id)); });
   api.post('/notes', async (req, res) => {
-    const target = req.body.template_id ? { template_id: req.body.template_id, language: req.body.language } : await pickTemplate(String(req.body.title ?? ''));
-    res.status(201).json(await createNote({ ...target, title: req.body.title, data: req.body.data, ai: !!req.body.ai }));
+    const found = req.body.reuse ? await findNote(String(req.body.title ?? ''), req.body.language) : undefined;
+    if (found) return void res.json(found);
+    const target = req.body.template_id ? { template_id: req.body.template_id, language: req.body.language } : await pickTemplate(String(req.body.title ?? ''), req.body.language);
+    res.status(201).json(await createNote({ ...target, title: req.body.title, data: req.body.data, tags: req.body.tags, ai: !!req.body.ai }));
+  });
+  // 用意思反查單字；只列出候選，選了才存成筆記
+  api.post('/lookup', async (req, res) => {
+    const text = String(req.body.text ?? '').trim();
+    if (!text) throw new HttpError(400, '請輸入要查的意思');
+    if (text.length > 200) throw new HttpError(400, '描述太長，請控制在 200 字以內');
+    const g = await generalSettings();
+    const all = [...new Set([g.language, ...g.languages])], foreign = all.filter((l) => !sameLanguage(l, 'zh'));
+    res.json({ items: await findWords(text, (foreign.length ? foreign : all).slice(0, 3)) });
   });
   api.put('/notes/:id', async (req, res) => { res.json(await updateNote(req.params.id, req.body)); });
   api.post('/notes/:id/regenerate', async (req, res) => {
     const p = req.body?.provider;
     if (p && !isProvider(p)) throw new HttpError(400, '不認得的 AI 服務');
     // 指定服務會用到管理者的付費金鑰，只有管理者可以選
-    const keep = !!req.body?.keep, options = { force: isAdmin() ? p : undefined, fresh: !keep, keep };
+    const keep = !!req.body?.keep, language = req.body?.language;
+    const options = { force: isAdmin() ? p : undefined, fresh: !keep && language === undefined, keep, language };
     if (!wantsStream(req)) return void res.json(await regenerate(req.params.id, options));
     await streamed(res, (emit) => regenerate(req.params.id, { ...options, onData: emit }));
   });

@@ -70,10 +70,31 @@ const currentUser = async (req: Request) => {
   return t ? one<User>(`SELECT ${USER} FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = $1 AND s.expires_at > now() AND NOT u.disabled`, [sha(t)]) : undefined;
 };
 
+// ── API token ──
+export const API_TOKEN_PREFIX = 'lxn_';
+export const newApiToken = () => API_TOKEN_PREFIX + token();
+export const hashApiToken = (t: string) => sha(t);
+const BEARER = /^Bearer (lxn_[\w-]{43})$/;
+/** API token 只能新增筆記，不能讀取、修改或管理其他東西 */
+const tokenAllowed = (req: Request) => req.method === 'POST' && req.path === '/notes';
+async function tokenUser(req: Request) {
+  const t = BEARER.exec(req.headers.authorization ?? '')?.[1];
+  if (!t) return undefined;
+  const hash = sha(t);
+  const user = await one<User>(`SELECT ${USER} FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = $1 AND NOT u.disabled`, [hash]);
+  if (user) await query('UPDATE api_tokens SET last_used_at = now() WHERE token_hash = $1', [hash]);
+  return user;
+}
+
 /** 沒登入就擋下；登入後的處理都在該使用者的身分下執行 */
 export async function guard(req: Request, res: Response, next: NextFunction) {
-  const user = await currentUser(req);
-  if (!user) return void res.status(401).json({ error: '請先登入', login: true });
+  const viaToken = (req.headers.authorization ?? '').startsWith(`Bearer ${API_TOKEN_PREFIX}`);
+  const user = viaToken ? await tokenUser(req) : await currentUser(req);
+  if (!user) {
+    if (viaToken && !allow(`token:${ipOf(req)}`, 30, 15)) throw new HttpError(429, TOO_MANY);
+    return void res.status(401).json({ error: '請先登入', login: !viaToken });
+  }
+  if (viaToken && !tokenAllowed(req)) throw new HttpError(403, '這組 API token 只能用來新增筆記');
   if (!allow(`user:${user.id}`, 300, 1)) throw new HttpError(429, '操作太頻繁，請稍後再試');
   res.locals.user = user;
   runAs(user, next);
