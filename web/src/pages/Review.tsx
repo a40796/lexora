@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { api, type Rating, type ReviewCard } from '../api.ts';
-import { AddLink, CopyButton, ErrorText, Page, Segments, SpeakButton, useAction, useLoad } from '../ui.tsx';
+import { AddLink, CopyButton, ErrorText, Icon, Page, Segments, SpeakButton, useAction, useLoad } from '../ui.tsx';
+import { Words } from '../words.tsx';
+import { norm } from '../train.ts';
 import { tr } from '../i18n.ts';
 
 type Mode = 'flashcard' | 'spelling' | 'sentence';
 const LABEL: Record<Rating, string> = { again: tr('重來'), hard: tr('困難'), good: tr('記得'), easy: tr('簡單') };
 /** 伺服器回傳「2 天」這種標籤，換成介面語言 */
 const interval = (s: string) => { const n = parseInt(s); return s.endsWith('分') ? tr('{0} 分鐘後', n) : s.endsWith('個月') ? tr('{0} 個月後', n) : tr('{0} 天後', n); };
-const norm = (s: string) => s.normalize('NFKC').trim().toLowerCase().replace(/[’‘]/g, "'").replace(/\s+/g, ' ').replace(/[.!?。！？]+$/, '');
 
 export function Review() {
   const { data, error, reload } = useLoad(() => api<ReviewCard[]>('/review'), []);
@@ -30,7 +31,7 @@ export function Review() {
     <Page title={tr('複習')} narrow><div className="card empty">
       <h2>{data.length ? tr('完成了 {0} 張卡片！', data.length) : tr('目前沒有要複習的卡片')}</h2>
       <p className="muted">{tr('到期的卡片會自動出現在這裡。')}</p>
-      <div className="row wrap"><button className="btn" onClick={() => { setI(0); reset(); reload(); }}>{tr('重新檢查')}</button>{data.length ? <Link className="btn primary" to="/stats">{tr('看學習進度')}</Link> : <AddLink />}</div>
+      <div className="row wrap"><button className="btn" onClick={() => { setI(0); reset(); reload(); }}>{tr('重新檢查')}</button><Link className="btn" to="/review/pick">{tr('自選單字')}</Link>{data.length ? <Link className="btn primary" to="/stats">{tr('看學習進度')}</Link> : <AddLink />}</div>
     </div></Page>
   );
   const hidden = mode === 'spelling' && !open;
@@ -39,6 +40,7 @@ export function Review() {
   return (
     <Page title={tr('複習')} narrow right={<><b>{i + 1} / {data.length}</b><small>{String(Math.floor(sec / 60)).padStart(2, '0')}:{String(sec % 60).padStart(2, '0')}</small></>}>
       <div className="bar"><i style={{ width: `${(i / data.length) * 100}%` }} /></div>
+      <div className="actions"><Link className="btn tonal" to="/review/pick"><Icon name="check" size={18} />{tr('自選單字')}</Link><Link className="btn tonal" to="/review/train"><Icon name="mic" size={18} />{tr('記憶訓練')}</Link></div>
       <Segments label={tr('練習模式')} value={mode} onChange={(m) => { setMode(m); reset(); }} options={[['flashcard', tr('翻卡')], ['spelling', tr('拼字')], ['sentence', tr('AI 造句')]]} />
       <section className="flash">
         <span className={card.mistakes >= 2 ? 'tag warm' : 'tag brand'}>{card.mistakes >= 2 && <>{tr('常錯 · ')}</>}{card.reps ? tr('第 {0} 次複習', card.reps + 1) : tr('新卡')}</span>
@@ -49,7 +51,7 @@ export function Review() {
         {open && <div className="answer">
           {mode === 'spelling' && <span className={right ? 'ok-text' : 'error'}>{right ? tr('拼對了！') : (text ? tr('你寫的是「{0}」', text) : tr('你沒有作答'))}</span>}
           <b>{card.data.meaning || tr('還沒有填意思')}</b>
-          {ex && <span>{ex.text} <CopyButton tiny text={ex.text} /><br /><span className="muted">{ex.translation}</span></span>}
+          {ex && <span><Words text={ex.text} lang={card.language} /> <CopyButton tiny text={ex.text} /><br /><span className="muted">{ex.translation}</span></span>}
           {fix && <div className="card better"><b>{tr('{0} 分', fix.score)}</b>{fix.corrected && <span>{fix.corrected} <CopyButton tiny text={fix.corrected} /></span>}<span>{fix.comment}</span></div>}
         </div>}
       </section>

@@ -3,10 +3,11 @@ import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, type DiffPart, type Example, type Note } from '../api.ts';
 import { canSpeak, speak, stopSpeaking, useListener } from '../speech.ts';
 import { AddLink, CopyButton, Diff, Empty, ErrorText, Icon, LearningSwitch, Page, Segments, SpeakButton, useAction, useLoad, useShared } from '../ui.tsx';
+import { Words } from '../words.tsx';
+import { shuffle } from '../train.ts';
 import { tr } from '../i18n.ts';
 
-const shuffle = <T,>(a: T[]) => a.map((v) => [Math.random(), v] as const).sort((x, y) => x[0] - y[0]).map((x) => x[1]);
-function Mic({ listener, idle }: { listener: ReturnType<typeof useListener>; idle: string }) {
+export function Mic({ listener, idle }: { listener: ReturnType<typeof useListener>; idle: string }) {
   const on = listener.state === 'listening';
   return <div className="mic-wrap"><button className={on ? 'mic on' : 'mic'} aria-label={on ? tr('停止錄音') : tr('開始錄音')} disabled={listener.state === 'working'} onClick={listener.toggle}><Icon name="mic" size={30} /></button><span aria-live="polite">{on ? tr('正在聽…再按一下結束') : listener.state === 'working' ? tr('辨識中…') : idle}</span></div>;
 }
@@ -76,8 +77,8 @@ function Talk({ s, setS, quit }: { s: Session; setS: (s: Session) => void; quit:
   return <Page title={s.scenario} narrow right={<button className="btn small" onClick={quit}>{tr('換情境')}</button>}>
     {s.targets.length > 0 && <div className="row wrap"><small>{tr('試著用到')}</small>{s.targets.map((t) => { const ok = said.includes(t.toLowerCase()); return <span key={t} className={ok ? 'tag done with-copy' : 'tag brand with-copy'}>{t}{ok && ' ✓'} <CopyButton tiny text={t} /></span>; })}</div>}
     <div className="stack lg" aria-live="polite">{s.messages.map((m, i) => m.role === 'assistant'
-      ? <div key={i} className="row"><SpeakButton small text={m.content} lang={s.language} /><div className="bubble">{m.content}</div><CopyButton text={m.content} /></div>
-      : <div key={i} className="stack lg"><div className="me row"><CopyButton text={m.content} /><div className="bubble">{m.content}</div></div>{m.better && <div className="card better"><small>{tr('更自然的說法')}</small><b>{m.better}</b>{m.why && <span>{m.why}</span>}<div className="row"><SpeakButton small text={m.better} lang={s.language} /><CopyButton text={m.better} /><button className="btn small" disabled={busy} onClick={() => run(async () => { const n = await api<Note>('/notes', 'POST', { title: m.better }); nav(`/notes/${n.id}`, { state: { explain: true } }); })}>{tr('存成筆記')}</button></div></div>}</div>)}
+      ? <div key={i} className="row"><SpeakButton small text={m.content} lang={s.language} /><div className="bubble"><Words text={m.content} lang={s.language} /></div><CopyButton text={m.content} /></div>
+      : <div key={i} className="stack lg"><div className="me row"><CopyButton text={m.content} /><div className="bubble">{m.content}</div></div>{m.better && <div className="card better"><small>{tr('更自然的說法')}</small><b><Words text={m.better} lang={s.language} /></b>{m.why && <span>{m.why}</span>}<div className="row"><SpeakButton small text={m.better} lang={s.language} /><CopyButton text={m.better} /><button className="btn small" disabled={busy} onClick={() => run(async () => { const n = await api<Note>('/notes', 'POST', { title: m.better }); nav(`/notes/${n.id}`, { state: { explain: true } }); })}>{tr('存成筆記')}</button></div></div>}</div>)}
       {pending && <><div className="me row"><div className="bubble">{pending}</div></div>{reply ? <div className="row"><div className="bubble">{reply}</div></div> : <small>{tr('AI 思考中…')}</small>}</>}</div>
     {hint && s.messages.at(-1)?.hint && <div className="card better">{s.messages.at(-1)!.hint}</div>}
     <ErrorText>{listener.error || error}</ErrorText>
@@ -109,7 +110,7 @@ function DictationSet({ items, onDone }: { items: Item[]; onDone: () => void }) 
   return <><Player label={tr('這一句')} text={it.text} lang={it.lang} />
     <form className="card" onSubmit={(e) => { e.preventDefault(); if (res) { setI(i + 1); setAnswer(''); setRes(undefined); return; } run(async () => setRes(await api('/practice/dictation', 'POST', { expected: it.text, answer, note_id: it.note_id }))); }}>
       <label className="field">{tr('聽寫第 {0} / {1} 句', i + 1, items.length)}<textarea rows={2} value={answer} readOnly={!!res} onChange={(e) => setAnswer(e.target.value)} spellCheck={false} autoCapitalize="off" /></label>
-      {res && <div className="stack" aria-live="polite"><Diff parts={res.parts} /><span>{it.text} <CopyButton tiny text={it.text} /></span><span className="muted">{it.translation}</span><small>{tr('正確率 {0}%（橘色寫錯、綠色漏聽、刪除線多寫）', res.score)}</small></div>}
+      {res && <div className="stack" aria-live="polite"><Diff parts={res.parts} /><span><Words text={it.text} lang={it.lang} /> <CopyButton tiny text={it.text} /></span><span className="muted">{it.translation}</span><small>{tr('正確率 {0}%（橘色寫錯、綠色漏聽、刪除線多寫）', res.score)}</small></div>}
       <ErrorText>{error}</ErrorText><button className="btn primary" disabled={busy || (!res && !answer.trim())}>{res ? tr('下一句') : tr('對答案')}</button></form></>;
 }
 function Dictation() {
@@ -139,7 +140,7 @@ function Passage() {
   if (!p) return <Empty><LearningSwitch /><p>{tr('AI 會用你的筆記寫一篇短文，聽完再逐句聽寫。')}</p><button className="btn primary" disabled={busy} onClick={make}>{busy ? tr('寫短文中…') : tr('產生短文')}</button><ErrorText>{error}</ErrorText></Empty>;
   return <><div className="row between"><h2>{p.title}</h2><button className="btn small" aria-pressed={subs} onClick={() => setSubs(!subs)}>{subs ? tr('字幕 開') : tr('字幕 關')}</button></div>
     <Player text={p.sentences.map((s) => s.text).join(' ')} lang={p.language} label={tr('整篇短文')} />
-    {subs && <section className="card">{p.sentences.map((s, i) => <p key={i}>{s.text} <CopyButton tiny text={s.text} /><br /><small>{s.translation}</small></p>)}</section>}
+    {subs && <section className="card">{p.sentences.map((s, i) => <p key={i}><Words text={s.text} lang={p.language} /> <CopyButton tiny text={s.text} /><br /><small>{s.translation}</small></p>)}</section>}
     <DictationSet items={p.sentences.map((s) => ({ ...s, lang: p.language }))} onDone={make} />
     <div className="row wrap"><small>{tr('用到你的筆記')}</small>{p.notes.map((n) => <span key={n.id} className="tag with-copy"><Link to={`/notes/${n.id}`}>{n.title}</Link><CopyButton tiny text={n.title} /></span>)}</div></>;
 }

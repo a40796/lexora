@@ -28,6 +28,7 @@ const paths: Record<string, ReactNode> = {
   copy: <><rect x="9" y="9" width="11" height="11" rx="2.5" /><path d="M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5" /></>,
   check: <path d="m5 12.5 4.5 4.5L19 7.5" />,
   search: <><circle cx="11" cy="11" r="7" /><path d="m20 20-3.8-3.8" /></>,
+  refresh: <><path d="M20 11a8 8 0 0 0-14.3-4L3 10M4 13a8 8 0 0 0 14.3 4l2.7-3" /><path d="M3 4v6h6M21 20v-6h-6" /></>,
   plus: <path d="M12 5v14M5 12h14" />,
   bulb: <path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.7.7 1 1.5 1 2.5h6c0-1 .3-1.8 1-2.5A6 6 0 0 0 12 3z" />,
 };
@@ -110,6 +111,19 @@ export function Page({ title, back, right, children, narrow }: { title: string; 
       {children}
     </main>
   );
+}
+/** 有新版網頁就先等它裝好；離線或太久沒回應就算了，直接重新載入 */
+async function updateApp() {
+  const reg = await navigator.serviceWorker?.getRegistration();
+  await reg?.update();
+  const next = reg?.installing ?? reg?.waiting;
+  if (next) await new Promise<void>((done) => { const check = () => { if (next.state === 'activated' || next.state === 'redundant') done(); }; next.addEventListener('statechange', check); check(); });
+}
+/** 加到手機主畫面後沒有瀏覽器的重新整理，所以自己放一個 */
+export function RefreshButton() {
+  const [busy, setBusy] = useState(false);
+  const refresh = async () => { setBusy(true); await Promise.race([updateApp().catch(() => {}), new Promise((done) => setTimeout(done, 6000))]); location.reload(); };
+  return <button type="button" className={busy ? 'icon-btn refresh spin' : 'icon-btn refresh'} aria-label={tr('重新整理')} title={tr('重新整理')} aria-busy={busy} disabled={busy} onClick={refresh}><Icon name="refresh" size={20} /></button>;
 }
 export const SpeakButton = ({ text, lang, small }: { text: string; lang: string; small?: boolean }) =>
   canSpeak ? <button type="button" className={small ? 'round small' : 'round'} aria-label={tr('播放「{0}」', text.slice(0, 40))} onClick={(e) => { e.stopPropagation(); speak(text, lang); }}><Icon name="sound" size={small ? 16 : 22} /></button> : null;

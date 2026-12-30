@@ -8,11 +8,14 @@ import { Today } from './pages/Today.tsx';
 import { Notebook } from './pages/Notebook.tsx';
 import { NoteEdit, NotePage } from './pages/Note.tsx';
 import { Review } from './pages/Review.tsx';
+import { Pick, Train } from './pages/Train.tsx';
 import { StatsPage } from './pages/Stats.tsx';
 import { Templates } from './pages/Templates.tsx';
 import { AiSettings, LineSettings, SettingsHome } from './pages/Settings.tsx';
 import { AccountPage, UsersPage } from './pages/Account.tsx';
 import { Listening, Pronounce, Speaking } from './pages/Practice.tsx';
+import { TrashToast } from './trash.tsx';
+import { WordCard } from './words.tsx';
 import { tr } from './i18n.ts';
 
 function Sidebar() {
@@ -65,6 +68,8 @@ createRoot(document.getElementById('root')!).render(
           <Route path="/notes/:id" element={<NotePage />} />
           <Route path="/notes/:id/edit" element={<NoteEdit />} />
           <Route path="/review" element={<Review />} />
+          <Route path="/review/pick" element={<Pick />} />
+          <Route path="/review/train" element={<Train />} />
           <Route path="/stats" element={<StatsPage />} />
           <Route path="/templates" element={<Templates />} />
           <Route path="/settings" element={<SettingsHome />} />
@@ -78,6 +83,8 @@ createRoot(document.getElementById('root')!).render(
           <Route path="*" element={<main className="page"><h1>{tr('找不到頁面')}</h1><Link to="/">{tr('回首頁')}</Link></main>} />
         </Routes>
         <Tabs />
+        <TrashToast />
+        <WordCard />
       </div>
     </SharedProvider>
   </BrowserRouter>,

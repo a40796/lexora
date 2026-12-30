@@ -24,6 +24,11 @@ export function schedule(s: Schedule, rating: Rating, now = new Date()) {
   };
 }
 
+/** 記憶訓練結束後的排程。沒答錯就照「記得」；答錯過但當場練會了，等於重新學過，兩天後再考 */
+export function trained(s: Schedule, missed: boolean, now = new Date()) {
+  return missed ? { ...schedule(schedule(s, 'again', now), 'good', now), reps: s.reps + 1 } : schedule(s, 'good', now);
+}
+
 /** 1–5；0 保留給還沒複習過的新卡 */
 export function masteryOf(iv: number) {
   return iv < 1 ? 1 : iv < 5 ? 2 : iv < 14 ? 3 : iv < 30 ? 4 : 5;

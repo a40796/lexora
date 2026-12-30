@@ -8,6 +8,7 @@ export interface Note {
   ai_provider: ProviderId | null; ai_model: string | null; reps: number; mistakes: number; mastery: number; due_at: string; created_at: string;
 }
 export interface WordHit { word: string; language: string; reading: string; meaning: string; note: string }
+export interface WordGloss { word: string; reading: string; meaning: string; note: string }
 export interface Tags { tags: { name: string; n: number }[]; months: { month: string; n: number }[]; recent: { today: number; yesterday: number; week: number } }
 export type Rating = 'again' | 'hard' | 'good' | 'easy';
 export type ReviewCard = Note & { previews: Record<Rating, string> };

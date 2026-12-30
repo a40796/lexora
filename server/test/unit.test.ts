@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { masteryOf, previews, schedule } from '../src/srs.ts';
+import { masteryOf, previews, schedule, trained } from '../src/srs.ts';
 import { compare } from '../src/text.ts';
 import { parseJson, partialJson } from '../src/ai.ts';
 import { candidateLanguages, languageCode } from '../src/language.ts';
 import { coerceValue, parseTemplateInput } from '../src/templates.ts';
 import { textLines } from '../../web/src/lines.ts';
+import { again, cloze, isRight, plan } from '../../web/src/train.ts';
 import { streaks } from '../src/stats.ts';
 
 const fresh = { ease: 2.5, interval_days: 0, reps: 0, mistakes: 0 };
@@ -23,6 +24,27 @@ test('連續記得會拉長間隔，忘記會重來', () => {
   for (let i = 0; i < 30; i++) s = schedule(s, 'easy');
   assert.ok(s.interval_days <= 365 && s.mastery === 5);
   assert.equal(masteryOf(2), 2);
+});
+test('記憶訓練：答錯過的兩天後再考，沒答錯照記得', () => {
+  const old = { ease: 2.5, interval_days: 30, reps: 6, mistakes: 1 };
+  assert.equal(trained(old, false).interval_days, 75);
+  const t = trained(old, true);
+  assert.deepEqual([t.interval_days, t.reps, t.mistakes], [2, 7, 2]); assert.ok(t.ease < old.ease);
+});
+test('記憶訓練：分組出題、答錯重排、挖空與對答案', () => {
+  const notes = Array.from({ length: 6 }, (_, i) => ({ id: i + 1, title: i === 1 ? 'x'.repeat(31) : 'w' }));
+  const steps = plan(notes, (a) => a), show = (l: typeof steps) => l.map((s) => s.kind[0] + s.id).join(' ');
+  assert.equal(show(steps), 's1 s2 s3 s4 s5 r1 r2 r3 r4 r5 w1 w3 w4 w5 s6 r6 w6');
+  assert.equal(show(again(steps, 5)).slice(15, 36), 'r1 r2 r3 r4 r1 r5 w1 ');
+  assert.equal(show(again(steps, steps.length - 1)).slice(-5), 'w6 w6');
+  const ex = [{ text: 'Unlocked doors.', translation: '' }, { text: 'Please Lock the door.', translation: '請鎖門' }];
+  assert.deepEqual(cloze('lock', ex), { before: 'Please ', after: ' the door.', translation: '請鎖門' });
+  assert.equal(cloze('give up', [{ text: 'He gave up.', translation: '' }]), undefined);
+  assert.equal(cloze('a.b', [{ text: 'axb c', translation: '' }]), undefined);
+  assert.equal(cloze('猫', [{ text: '黒猫です。', translation: '' }])?.before, '黒');
+  const ja = { title: '諦める', language: 'ja-JP', data: { phonetic: 'あきらめる' } };
+  assert.ok(isRight('あきらめる', ja) && isRight(' 諦める。', ja) && !isRight('諦め', ja));
+  assert.ok(isRight('Give  Up', { title: 'give up', language: 'en-US', data: {} }) && !isRight('', { title: 'x', language: 'en-US', data: {} }));
 });
 test('聽寫比對', () => {
   const r = compare('The train was late, but she stayed calm.', 'the train was late but she staid');
