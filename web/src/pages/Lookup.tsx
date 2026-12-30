@@ -4,6 +4,7 @@ import { api, langName, type Note, type WordHit } from '../api.ts';
 import { ErrorText, Icon, Segments, SpeakButton, useAction, useShared } from '../ui.tsx';
 import { tr } from '../i18n.ts';
 import { NoteView } from './Note.tsx';
+import { useTrash } from '../trash.tsx';
 
 type Mode = 'word' | 'meaning';
 
@@ -16,7 +17,9 @@ export function Lookup({ onSaved }: { onSaved: () => void }) {
   const mode = provider.configured ? picked : 'word';
   const [text, setText] = useState('');
   const [hits, setHits] = useState<{ query: string; items: WordHit[] }>();
-  const [note, setNote] = useState<Note>();
+  const [found, setNote] = useState<Note>();
+  const { hidden } = useTrash();
+  const note = found && !hidden.has(found.id) ? found : undefined;
   const { busy, error, run, setError } = useAction();
   const input = useRef<HTMLInputElement>(null), result = useRef<HTMLElement>(null);
 

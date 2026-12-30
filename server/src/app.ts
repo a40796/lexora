@@ -5,9 +5,9 @@ import { fileURLToPath } from 'node:url';
 import { one, pool, query, insertTemplate } from './db.ts';
 import { HttpError, parseTemplateInput, type Template } from './templates.ts';
 import { languageCode, sameLanguage } from './language.ts';
-import { createNote, ensureTemplates, findNote, getNote, getTemplate, listTags, logPractice, pickTemplate, rate, regenerate, updateNote, whenSql, type Note } from './notes.ts';
+import { createNote, ensureTemplates, findNote, getNote, getTemplate, listTags, logPractice, pickTemplate, rate, regenerate, train, updateNote, whenSql, type Note } from './notes.ts';
 import { env } from './env.ts';
-import { callProvider, converse, correctSentence, distractors, findWords, isConfigured, passage, type ChatMessage } from './ai.ts';
+import { callProvider, converse, correctSentence, distractors, findWords, glossWord, isConfigured, mnemonic, passage, type ChatMessage } from './ai.ts';
 import { PROVIDER_IDS, SECRET_ENV, TASKS, aiSettings, generalSettings, getSecret, maskSecret, saveGeneral, setSecret, siteSettings, setSetting, type ProviderId, type SecretId } from './settings.ts';
 import { RATINGS, previews, type Rating } from './srs.ts';
 import { compare } from './text.ts';
@@ -159,6 +159,13 @@ export function createApp() {
     const all = [...new Set([g.language, ...g.languages])], foreign = all.filter((l) => !sameLanguage(l, 'zh'));
     res.json({ items: await findWords(text, (foreign.length ? foreign : all).slice(0, 3)) });
   });
+  // 點句子裡的單字看翻譯；at 是單字在句子裡的位置，同一個字出現兩次時才知道是哪一個
+  api.post('/gloss', async (req, res) => {
+    const text = String(req.body.text ?? ''), word = String(req.body.word ?? ''), at = Number(req.body.at);
+    if (!word.trim() || !Number.isInteger(at) || at < 0 || text.slice(at, at + word.length) !== word) throw new HttpError(400, '找不到要翻譯的單字');
+    if (text.length > 500) throw new HttpError(400, '內容太長，請控制在 500 字以內');
+    res.json(await glossWord(text, at, word, languageCode(req.body.language)));
+  });
   api.put('/notes/:id', async (req, res) => { res.json(await updateNote(req.params.id, req.body)); });
   api.post('/notes/:id/regenerate', async (req, res) => {
     const p = req.body?.provider;
@@ -176,7 +183,14 @@ export function createApp() {
   });
 
   // ── 複習與練習 ──
-  api.get('/review', async (_q, res) => {
+  api.get('/review', async (req, res) => {
+    // 自選單字：不管到期了沒，照勾選的順序
+    if (req.query.ids !== undefined) {
+      const ids = [...new Set(String(req.query.ids).split(',').map(Number))];
+      if (ids.length > 30 || ids.some((x) => !Number.isInteger(x) || x < 1 || x > 2147483647)) throw new HttpError(400, '單字選擇不正確，一次最多 30 個');
+      const picked = await query<Note>('SELECT * FROM notes WHERE user_id = $1 AND id = ANY($2::int[]) ORDER BY array_position($2::int[], id)', [uid(), ids]);
+      return void res.json(picked.map((n) => ({ ...n, previews: previews(n) })));
+    }
     const notes = await query<Note>('SELECT * FROM notes WHERE user_id = $1 AND due_at <= now() ORDER BY (reps = 0), due_at LIMIT 30', [uid()]);
     res.json(notes.map((n) => ({ ...n, previews: previews(n) })));
   });
@@ -185,6 +199,11 @@ export function createApp() {
     if (!RATINGS.includes(rating)) throw new HttpError(400, '評分不正確');
     if (!['flashcard', 'spelling', 'sentence'].includes(kind)) throw new HttpError(400, '練習類型不正確');
     res.json(await rate(await getNote(req.params.id), rating as Rating, kind));
+  });
+  api.post('/review/:id/train', async (req, res) => { res.json(await train(await getNote(req.params.id), !!req.body.missed)); });
+  api.post('/practice/mnemonic', async (req, res) => {
+    const note = await getNote(req.body.note_id);
+    res.json({ tip: await mnemonic(note.title, String(note.data.meaning ?? ''), note.language) });
   });
   api.post('/practice/sentence', async (req, res) => {
     const note = await getNote(req.body.note_id);
@@ -196,7 +215,9 @@ export function createApp() {
   api.post('/practice/pronunciation', async (req, res) => {
     const note = await getNote(req.body.note_id);
     const heard = String(req.body.heard ?? '').slice(0, 1000);
-    const r = compare(note.title, heard);
+    // 也可以跟讀這則筆記的例句
+    const text = Array.isArray(note.data.examples) && note.data.examples.some((e: any) => e?.text === req.body.text) ? String(req.body.text) : note.title;
+    const r = compare(text, heard);
     await logPractice('pronunciation', r.score, note.id, { heard });
     res.json({ ...r, heard });
   });

@@ -484,6 +484,49 @@ test('用意思反查：列出各語言的說法，選了才存，重複查不�
   aiReply = old;
 });
 
+test('點句子裡的單字：標出位置問 AI，不存筆記', async () => {
+  await api('PUT', '/api/settings/ai', { default: 'custom' });
+  const old = aiReply; let sent = '';
+  aiReply = (b: any) => { sent = b.messages.at(-1).content; return JSON.stringify({ word: '【give up】', reading: '/ɡɪv/', meaning: ' 放棄 ', note: null }); };
+  const total = async () => (await api('GET', '/api/notes')).body.total, before = await total();
+  const text = 'He gave it to her and gave up.', at = text.lastIndexOf('gave');
+  const body = { text, at, word: 'gave', language: 'en-US' };
+  const r = await api('POST', '/api/gloss', body);
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body, { word: 'give up', reading: '/ɡɪv/', meaning: '放棄', note: '' });
+  assert.ok(sent.includes('He gave it to her and 【gave】 up.'));
+  assert.equal(await total(), before);
+  for (const bad of [{ at: at + 1 }, { at: -1 }, { at: 'x' }, { word: '' }, { language: '英文' }, { text: text + 'x'.repeat(500) }]) assert.equal((await api('POST', '/api/gloss', { ...body, ...bad })).status, 400);
+  aiReply = () => '{"word":"give"}';
+  assert.equal((await api('POST', '/api/gloss', body)).status, 502);
+  aiReply = old;
+});
+
+test('自選單字複習：照順序、提前答對不動排程、各帳號分開', async () => {
+  const make = async (title: string) => (await api('POST', '/api/notes', { title, language: 'en-US', data: { meaning: 'x', examples: [{ text: 'A full sentence.', translation: '' }] } })).body;
+  const a = await make('pick a'), b = await make('pick b');
+  const list = async (ids: string, who = api) => (await who('GET', `/api/review?ids=${ids}`));
+  assert.deepEqual((await list(`${b.id},${a.id},${b.id}`)).body.map((n: any) => n.id), [b.id, a.id]);
+  const eve = await join('pick@example.com');
+  assert.deepEqual((await list(`${a.id}`, eve)).body, []);
+  assert.equal((await eve('POST', `/api/review/${a.id}/train`, { missed: false })).status, 404);
+  for (const bad of ['', 'x', '1;2', '99999999999', Array.from({ length: 31 }, (_, i) => i + 1).join(',')]) assert.equal((await list(bad)).status, 400);
+  const train = async (missed: boolean) => (await api('POST', `/api/review/${a.id}/train`, { missed })).body;
+  const first = await train(false);
+  assert.deepEqual([first.reps, first.interval_days], [1, 2]);
+  // 還沒到期：答對不變，答錯才重排
+  const early = await train(false);
+  assert.deepEqual([early.reps, early.due_at], [1, first.due_at]);
+  const miss = await train(true);
+  assert.deepEqual([miss.reps, miss.mistakes, miss.interval_days], [2, 1, 2]);
+  const say = async (text?: string) => (await api('POST', '/api/practice/pronunciation', { note_id: a.id, heard: 'a full sentence', text })).body.score;
+  assert.equal(await say('A full sentence.'), 100); assert.ok(await say('something else') < 100); assert.ok(await say() < 100);
+  await api('PUT', '/api/settings/ai', { default: 'custom' });
+  const old = aiReply; aiReply = () => '{"tip":" 想像一個畫面 "}';
+  assert.deepEqual((await api('POST', '/api/practice/mnemonic', { note_id: a.id })).body, { tip: '想像一個畫面' });
+  aiReply = old;
+});
+
 test('標籤：建立、篩選、時間標籤依加入日期，且各帳號分開', async () => {
   const make = async (title: string, body = {}) => (await api('POST', '/api/notes', { title, data: { meaning: 'x' }, language: 'en-US', ...body })).body;
   const a = await make('tag one', { tags: [' #工作 ', '工作', 'Trip', 'trip', ''] }), b = await make('tag two');

@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { langName, PROVIDERS, api, type Example, type Field, type Note, type ProviderId } from '../api.ts';
-import { CopyButton, ErrorText, Icon, Page, SpeakButton, Switch, dueLabel, useAction, useLoad, useShared } from '../ui.tsx';
+import { CopyButton, ErrorText, Icon, Page, RefreshButton, SpeakButton, Switch, dueLabel, useAction, useLoad, useShared } from '../ui.tsx';
 import { locale, tr } from '../i18n.ts';
+import { Words } from '../words.tsx';
 import { textLines } from '../lines.ts';
 import { NoteTags } from './Tags.tsx';
+import { removeNote, useTrash } from '../trash.tsx';
 
 function Value({ field, value, lang }: { field: Field; value: any; lang: string }) {
-  if (field.type === 'examples') return <>{(value as Example[]).map((e, i) => <div key={i} className="example"><p>{e.text}{e.translation && <><br /><span className="muted">{e.translation}</span></>}</p><span className="tools"><SpeakButton small text={e.text} lang={lang} /><CopyButton text={e.text} /></span></div>)}</>;
+  if (field.type === 'examples') return <>{(value as Example[]).map((e, i) => <div key={i} className="example"><p><Words text={e.text} lang={lang} />{e.translation && <><br /><span className="muted">{e.translation}</span></>}</p><span className="tools"><SpeakButton small text={e.text} lang={lang} /><CopyButton text={e.text} /></span></div>)}</>;
   if (field.type === 'tags') return <div className="chips">{(value as string[]).map((t) => <span className="tag with-copy" key={t}>{t}<CopyButton tiny text={t.replace(/^[≈≠=]\s*/, "")} /></span>)}</div>;
   if (field.type === 'list') return <ul>{(value as string[]).map((t, i) => <li key={i}>{t} <CopyButton tiny text={t.replace(/^[≈≠=]\s*/, "")} /></li>)}</ul>;
-  if (field.type === 'longtext' && field.ai) return <div className="lines">{textLines(String(value)).map((t, i) => <p key={i}>{t}</p>)}</div>;
+  if (field.type === 'longtext' && field.ai) return <div className="lines">{textLines(String(value)).map((t, i) => <p key={i}><Words mixed text={t} lang={lang} /></p>)}</div>;
   if (field.type === 'image') return <img src={value} alt={field.name} loading="lazy" referrerPolicy="no-referrer" />;
   return <p>{value}</p>;
 }
@@ -39,7 +41,7 @@ export function NoteView({ note: saved, onChange, auto }: { note: Note; onChange
   return (
     <div className="stack lg">
       <div className="row between">
-        <div className="stack"><h2 className="note-title" lang={note.language}>{note.title}</h2><small>{[note.data.phonetic, note.data.pos, !canExplain && langName(note.language), t && tr(t.name)].filter(Boolean).join(' · ')}</small>
+        <div className="stack"><h2 className="note-title" lang={note.language}>{t?.kind === 'sentence' ? <Words text={note.title} lang={note.language} /> : note.title}</h2><small>{[note.data.phonetic, note.data.pos, !canExplain && langName(note.language), t && tr(t.name)].filter(Boolean).join(' · ')}</small>
           {canExplain && <select className="lang-pick" aria-label={tr('語言')} disabled={busy} value={note.language} onChange={(e) => { const l = e.target.value; if (confirm(tr('改成「{0}」並重新解釋？AI 填寫的欄位會被覆蓋。', langName(l)))) generate(false, l); }}>{[...new Set([...settings.general.languages, note.language])].map((l) => <option key={l} value={l}>{langName(l)}</option>)}</select>}</div>
         <span className="tools"><SpeakButton text={note.title} lang={note.language} /><CopyButton text={note.title} /></span>
       </div>
@@ -50,23 +52,33 @@ export function NoteView({ note: saved, onChange, auto }: { note: Note; onChange
       )}
       <ErrorText>{error}</ErrorText>
       <NoteTags note={saved} onChange={onChange} />
-      {filled.map((f) => <div key={f.key} className="stack note-field"><span>{tr(f.name)}</span><Value field={f} value={note.data[f.key]} lang={note.language} /></div>)}
+      {filled.map((f) => <div key={f.key} className="stack note-field"><span>{tr(f.name)}{f.type === 'examples' && canExplain && !/^zh/i.test(note.language) && <small> · {tr('點單字看翻譯')}</small>}</span><Value field={f} value={note.data[f.key]} lang={note.language} /></div>)}
       {!filled.length && !busy && <p className="muted">{tr('這則筆記還沒有內容，可以按「編輯筆記」自己填。')}</p>}
       <div className="row between wrap"><small>{note.source === 'line' ? tr('{0} 從 LINE 加入', added) : tr('{0} 從網頁加入', added)}{note.mistakes > 0 && tr(' · 答錯 {0} 次', note.mistakes)}</small><small>{tr('下次複習：{0}', dueLabel(note.due_at))}</small></div>
-      <div className="actions"><Link className="btn" to={`/notes/${note.id}/edit`}>{tr('編輯筆記')}</Link><Link className="btn primary" to={`/pronounce?note=${note.id}`}>{tr('練習發音')}</Link></div>
+      <div className="actions"><button type="button" className="btn danger fit" onClick={() => removeNote(saved)}><Icon name="trash" size={18} />{tr('刪除')}</button><Link className="btn" to={`/notes/${note.id}/edit`}>{tr('編輯筆記')}</Link><Link className="btn primary" to={`/pronounce?note=${note.id}`}>{tr('練習發音')}</Link></div>
     </div>
   );
 }
 
-export function NotePage() {
-  const { id } = useParams();
+/** 筆記刪掉後離開它的頁面；上一頁也是同一則時會繼續往回 */
+function useLeaveDeleted(id?: string) {
+  const { hidden } = useTrash();
+  const nav = useNavigate(), { key } = useLocation();
+  const gone = !!id && hidden.has(Number(id));
+  useEffect(() => { if (gone) window.history.state?.idx > 0 ? nav(-1) : nav('/notes', { replace: true }); }, [gone, key]);
+}
+
+/** 從一則筆記直接到另一則時重新開始，新的那則才會自動補上解釋 */
+export const NotePage = () => { const { id } = useParams(); return <NoteById key={id} id={id!} />; };
+function NoteById({ id }: { id: string }) {
+  useLeaveDeleted(id);
   const { state, pathname } = useLocation();
   const nav = useNavigate();
   const { data, error, setData } = useLoad(() => api<Note>(`/notes/${id}`), [id]);
   // 重新整理或返回時不要再自動產生一次
   const [auto] = useState(() => !!state?.explain);
   useEffect(() => { if (state?.explain) nav(pathname, { replace: true }); }, []);
-  return <Page title={tr('單字筆記')} back="/notes" narrow><ErrorText>{error}</ErrorText>{data && String(data.id) === id && <section className="card"><NoteView key={id} note={data} auto={auto} onChange={async () => setData(await api(`/notes/${id}`))} /></section>}</Page>;
+  return <Page title={tr('單字筆記')} back="/notes" narrow right={<RefreshButton />}><ErrorText>{error}</ErrorText>{data && String(data.id) === id && <section className="card"><NoteView key={id} note={data} auto={auto} onChange={async () => setData(await api(`/notes/${id}`))} /></section>}</Page>;
 }
 
 function Input({ field, value, onChange }: { field: Field; value: any; onChange: (v: any) => void }) {
@@ -88,6 +100,7 @@ function Input({ field, value, onChange }: { field: Field; value: any; onChange:
 
 export function NoteEdit() {
   const { id } = useParams();
+  useLeaveDeleted(id);
   const { data, error } = useLoad(() => (id ? api<Note>(`/notes/${id}`) : Promise.resolve(null)), [id]);
   if (data === undefined) return <Page title={tr('編輯筆記')} back="/notes" narrow><ErrorText>{error}</ErrorText></Page>;
   return <EditForm key={data?.id ?? 'new'} note={data} />;
@@ -110,7 +123,7 @@ function EditForm({ note }: { note: Note | null }) {
     nav(`/notes/${n.id}`, { replace: true, state: { explain: !note && ai } });
   });
   return (
-    <Page title={note ? tr('編輯筆記') : tr('新增筆記')} back="/notes" narrow right={note && <button className="btn danger small" onClick={() => confirm(tr('確定刪除「{0}」？無法復原。', note.title)) && run(async () => { await api(`/notes/${note.id}`, 'DELETE'); nav('/notes', { replace: true }); })}>{tr('刪除')}</button>}>
+    <Page title={note ? tr('編輯筆記') : tr('新增筆記')} back="/notes" narrow right={note && <button className="btn danger small" onClick={() => removeNote(note)}>{tr('刪除')}</button>}>
       <form className="card stack lg" onSubmit={(e) => { e.preventDefault(); save(); }}>
         {!note && <div className="chips" role="group" aria-label={tr('範本')}>{templates.map((x) => <button type="button" key={x.id} className="chip" aria-pressed={x.id === tid} onClick={() => setTid(x.id)}>{tr(x.name)}</button>)}</div>}
         <label className="field">{tr(t.fields.find((f) => f.title)!.name)}<input value={title} onChange={(e) => setTitle(e.target.value)} required maxLength={500} autoFocus={!note} /></label>

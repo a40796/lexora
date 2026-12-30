@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { api, type Stats } from '../api.ts';
-import { CopyButton, ErrorText, Page, Segments, useLoad } from '../ui.tsx';
+import { CopyButton, ErrorText, Page, RefreshButton, Segments, useLoad } from '../ui.tsx';
 import { tr } from '../i18n.ts';
 
 const KINDS: Record<string, string> = { flashcard: tr('翻卡'), spelling: tr('拼字'), sentence: tr('造句'), pronunciation: tr('發音'), speaking: tr('口說'), listening: tr('聽力'), line_quiz: tr('LINE 測驗') };
@@ -39,7 +39,7 @@ export function StatsPage() {
   const cells = Array.from({ length: total }, (_, i) => { const day = new Date(end - (total - 1 - i) * 86400_000).toISOString().slice(0, 10); return { day, n: byDay.get(day) ?? 0 }; });
   const level = (l: number[]) => s?.mastery.filter((m) => l.includes(m.mastery)).reduce((a, m) => a + m.n, 0) ?? 0;
   return (
-    <Page title={tr('學習進度')} right={<Segments label={tr('期間')} value={range} onChange={setRange} options={[['week', tr('週')], ['2m', tr('2 個月')], ['all', tr('全部')]]} />}>
+    <Page title={tr('學習進度')} right={<><Segments label={tr('期間')} value={range} onChange={setRange} options={[['week', tr('週')], ['2m', tr('2 個月')], ['all', tr('全部')]]} /><RefreshButton /></>}>
       <ErrorText>{error}</ErrorText>
       {s && <div className="cols">
         <section className="card span2"><div className="row between"><h2>{tr('筆記成長')}</h2><span className="ok-text">+{s.growth.at(-1)!.total - s.growth[0].total}</span></div><Growth data={s.growth} /></section>

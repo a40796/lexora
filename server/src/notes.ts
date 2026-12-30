@@ -4,7 +4,7 @@ import { candidateLanguages, languageCode, sameLanguage } from './language.ts';
 import { HttpError, coerceData, defaultTemplates, type Template } from './templates.ts';
 import { explain, identifyLanguage, type ExplainOptions } from './ai.ts';
 import { generalSettings } from './settings.ts';
-import { schedule, type Rating } from './srs.ts';
+import { schedule, trained, type Rating } from './srs.ts';
 import { env } from './env.ts';
 
 export interface Note {
@@ -119,12 +119,19 @@ export async function regenerate(id: unknown, { keep, language: to, ...options }
   ))!;
 }
 
+const saveSchedule = (id: number, s: ReturnType<typeof schedule>) => one<Note>(
+  'UPDATE notes SET ease=$2, interval_days=$3, reps=$4, mistakes=$5, mastery=$6, due_at=$7 WHERE id=$1 RETURNING *',
+  [id, s.ease, s.interval_days, s.reps, s.mistakes, s.mastery, s.due_at],
+);
+/** 還沒到期就提前練、又全部答對時不動排程，免得多練幾次反而很久以後才再出現 */
+export async function train(note: Note, missed: boolean) {
+  const early = new Date(note.due_at).getTime() > Date.now();
+  const updated = early && !missed ? note : (await saveSchedule(note.id, trained(note, missed)))!;
+  await logPractice('flashcard', missed ? 50 : 100, note.id, { mode: 'train', missed });
+  return updated;
+}
 export async function rate(note: Note, rating: Rating, kind: string, detail: object = {}) {
-  const s = schedule(note, rating);
-  const updated = await one<Note>(
-    'UPDATE notes SET ease=$2, interval_days=$3, reps=$4, mistakes=$5, mastery=$6, due_at=$7 WHERE id=$1 RETURNING *',
-    [note.id, s.ease, s.interval_days, s.reps, s.mistakes, s.mastery, s.due_at],
-  );
+  const updated = await saveSchedule(note.id, schedule(note, rating));
   const score = { again: 0, hard: 50, good: 85, easy: 100 }[rating];
   await logPractice(kind, score, note.id, { rating, ...detail });
   return updated!;

@@ -146,3 +146,21 @@ textarea { line-height: 1.55; resize: vertical; } ::placeholder { color: #66737f
 .note-tags form { display: inline-flex; gap: 6px; } .note-tags input { width: 140px; min-height: 36px; padding: 4px 12px; border-radius: 10px; } .note-tags .btn.small { padding: 0 12px; border-radius: 10px; }
 .lines { display: flex; flex-direction: column; gap: 6px; } .lines p { margin: 0; }
 @media (min-width: 900px) { .tag-row { margin: 0; padding: 0; flex-wrap: wrap; } }
+
+/* ── 刪除與復原 ── */
+@media (hover: hover) { .copy.del:hover { background: var(--red-c); color: var(--red); } } .note-row .copy + .copy.del { margin-left: -6px; } .actions > .fit { flex: none; } .actions .btn { padding: 0 14px; } .btn.danger svg { flex: none; }
+.toast-area { position: fixed; inset: auto 12px calc(100px + env(safe-area-inset-bottom)); display: flex; justify-content: center; pointer-events: none; z-index: 6; } .toast { display: flex; align-items: center; gap: 8px; max-width: 520px; padding: 6px 8px 6px 20px; border-radius: 18px; background: var(--ink); color: #fff; font-size: 14.5px; line-height: 1.5; box-shadow: var(--shadow-2); pointer-events: auto; } .toast span { min-width: 0; overflow-wrap: anywhere; } .toast button { flex: none; min-width: 44px; min-height: 44px; padding: 0 14px; border: 0; border-radius: 14px; background: none; color: #a9d2f7; font-weight: 650; display: inline-flex; align-items: center; justify-content: center; } .toast button:hover { background: rgba(255, 255, 255, .12); }
+@media (min-width: 900px) { .toast-area { inset: auto 24px 24px 288px; } }
+
+/* ── 清單發音與點字翻譯 ── */
+.note-row > .round { position: relative; z-index: 1; } @media (max-width: 599px) { .note-row { gap: 8px; } .note-row .source span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
+.word-tap { cursor: pointer; border-radius: 4px; text-decoration: underline dotted rgba(43, 91, 132, .4); text-decoration-thickness: 1px; text-underline-offset: 4px; -webkit-tap-highlight-color: transparent; } .word-tap.on { background: var(--primary-c); color: var(--on-primary-c); } @media (hover: hover) { .word-tap:hover { background: var(--primary-c); color: var(--on-primary-c); } }
+.note-title .word-tap { text-decoration-color: rgba(43, 91, 132, .25); } .note-field > span > small { font-weight: 400; }
+.word-card { position: absolute; z-index: 7; width: min(340px, calc(100vw - 24px)); padding: 16px 18px; gap: 10px; border-radius: 20px; background: var(--solid); box-shadow: var(--shadow-2); font-size: 15px; } .word-card .row { align-items: flex-start; } .word-head { font-size: 20px; font-weight: 650; overflow-wrap: anywhere; } .word-card .btn { align-self: flex-start; }
+.today-head .refresh { margin-right: -8px; } .refresh.spin svg { animation: spin .8s linear infinite; } @keyframes spin { to { transform: rotate(360deg); } } @media (prefers-reduced-motion: reduce) { .refresh.spin svg { animation: none; } }
+
+/* ── 自選單字與記憶訓練 ── */
+.pick { display: flex; align-items: center; gap: 14px; cursor: pointer; } .pick.on { background: rgba(225, 237, 248, .8); } .pick input { flex: none; width: 22px; height: 22px; margin: 0; accent-color: var(--primary); } .pick b { font-weight: 600; overflow-wrap: anywhere; }
+.pick-bar { position: sticky; bottom: calc(96px + env(safe-area-inset-bottom)); z-index: 4; } .pick-bar .btn { min-height: 52px; font-size: 15px; box-shadow: var(--shadow-2); opacity: 1; } .pick-bar .btn:disabled { background: #8ba2b6; } @media (min-width: 900px) { .pick-bar { bottom: 24px; } }
+.flash.train { flex: none; min-height: 240px; line-height: 1.6; } .flash .word.small { font-size: 22px; line-height: 1.45; } .center-row { justify-content: center; } .flash .diff { justify-content: center; }
+.gap { display: inline-block; min-width: 72px; padding: 0 6px; border-bottom: 2px solid var(--primary); color: var(--primary); font-weight: 650; }
